@@ -1,6 +1,7 @@
 """预训练 Tuna：一整晚，从乱码到会说话。
 
 用法：python scripts/train.py --data <数据目录> --tokenizer <tokenizer.json> --out <输出目录> [--resume]
+循环版（特别篇3）：再加 --loop 3,6x3,3 [--varloop 0.5]
 日志：<out>/log.jsonl，一行一条（train / eval / sample），动画直接读它。
 """
 import argparse, json, math, os, sys, time
@@ -11,6 +12,7 @@ from tokenizers import Tokenizer
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from tuna.model import Tuna, TunaConfig, save  # noqa: E402
+from tuna.loop import LoopConfig, TunaLoop, parse_loop  # noqa: E402
 
 PROMPTS = ["从前有座山，", "中国的首都是", "人工智能是", "我最喜欢的动物是"]
 
@@ -34,6 +36,8 @@ def get_args():
     p.add_argument("--log_every", type=int, default=20)
     p.add_argument("--no_compile", action="store_true")
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--loop", help="循环版：前奏,核心x遍数,收尾，例如 3,6x3,3")
+    p.add_argument("--varloop", type=float, help="从训练的这个比例起，每步随机走 1–5 遍（1:2:6:2:1）")
     return p.parse_args()
 
 
@@ -77,13 +81,13 @@ class Gpu:
 
 
 @torch.no_grad()
-def evaluate(model, val, rng, n=40):
+def evaluate(model, val, rng, n=40, loops=None):
     model.eval()
     losses = []
     for _ in range(n):
         x, y = val(rng)
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            losses.append(model(x, y)[1].item())
+            losses.append((model(x, y, loops=loops) if loops else model(x, y))[1].item())
     model.train()
     return sum(losses) / len(losses)
 
@@ -110,7 +114,12 @@ def main():
     train = Batches(os.path.join(a.data, "train.bin"), a.seq, a.batch, "cuda")
     val = Batches(os.path.join(a.data, "val.bin"), a.seq, a.batch, "cuda")
 
-    model = Tuna(TunaConfig(vocab_size=tok.get_vocab_size())).cuda()
+    if a.loop:
+        pre, core, loops, coda = parse_loop(a.loop)
+        model = TunaLoop(LoopConfig(vocab_size=tok.get_vocab_size(), n_layers=pre + core + coda,
+                                    prelude=pre, core=core, loops=loops)).cuda()
+    else:
+        model = Tuna(TunaConfig(vocab_size=tok.get_vocab_size())).cuda()
     # 二维的权重矩阵做权重衰减；一维的（RMSNorm 的缩放）不做
     decay = [p for p in model.parameters() if p.dim() >= 2]
     no_decay = [p for p in model.parameters() if p.dim() < 2]
@@ -127,6 +136,8 @@ def main():
         opt.load_state_dict(ck["opt"])
         step = ck["step"]
         print(f"从第 {step} 步继续")
+    if a.varloop:                      # 每个遍数一份编译好的图，训练 5 份 + 验证 1 份，调高上限
+        torch._dynamo.config.cache_size_limit = 16
     fast = model if a.no_compile else torch.compile(model)
 
     log = open(os.path.join(a.out, "log.jsonl"), "a")
@@ -145,7 +156,14 @@ def main():
     rng = np.random.default_rng(step)          # 续训时换一个种子，不重复抽同样的片段
     vrng = np.random.default_rng(0)
     t0, tok_seen = time.time(), 0
+    # 可变遍数：从这一步起（对齐验证网格），每步按 1:2:6:2:1 抽走几遍；验证和样本一律用固定遍数
+    var_from = math.ceil(total * a.varloop / a.eval_every) * a.eval_every if a.varloop else None
     while step < total:
+        R = None
+        if a.loop:
+            R = model.cfg.loops
+            if var_from is not None and step >= var_from:     # 用单独的随机数，数据顺序不受影响
+                R = int(np.random.default_rng(10**6 + step).choice([1, 2, 3, 4, 5], p=np.array([1, 2, 6, 2, 1]) / 12))
         lr = lr_at(step, total, a)
         for g in opt.param_groups:
             g["lr"] = lr
@@ -153,7 +171,7 @@ def main():
         for _ in range(a.accum):
             x, y = train(rng)
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                _, loss = fast(x, y)
+                _, loss = fast(x, y, loops=R) if R else fast(x, y)
             (loss / a.accum).backward()
             loss_sum += loss.detach()
         gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)   # 防止一步迈太大
@@ -169,13 +187,17 @@ def main():
                    "grad_norm": round(gnorm.item(), 3), "tok_s": round(tok_seen / dt),
                    "mem_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
                    "time": round(time.time()), **gpu.read()}
+            if a.loop:
+                row["loops"] = R
+                g = torch.sigmoid(model.gate)
+                row["gate"], row["gate_std"] = round(g.mean().item(), 4), round(g.std().item(), 4)
             write(row)
             eta = (total - step) * step_tokens / max(1, row["tok_s"]) / 3600
             print(f"step {step}/{total} loss {row['loss']:.3f} lr {lr:.2e} "
                   f"{row['tok_s']:,} tok/s {row.get('temp', '?')}°C ETA {eta:.1f}h", flush=True)
             t0, tok_seen = time.time(), 0
         if step % a.eval_every == 0 or step == total:
-            vl = evaluate(fast, val, vrng)
+            vl = evaluate(fast, val, vrng, loops=model.cfg.loops if a.loop else None)   # 验证固定 3 遍
             write({"kind": "eval", "step": step, "val_loss": round(vl, 4),
                    "ppl": round(math.exp(vl), 2)})
             print(f"  验证 loss {vl:.3f}（困惑度 {math.exp(vl):.1f}）", flush=True)
@@ -183,7 +205,7 @@ def main():
             for r in samples(model, tok, step):
                 write(r)
                 print("  ", r["text"].replace("\n", " ")[:80], flush=True)
-        if step % a.ckpt_every == 0 or step == total:
+        if step % a.ckpt_every == 0 or step == total or step == var_from:   # 可变遍数开始前也存一份
             save(model, os.path.join(a.out, "ckpt", f"step_{step:06d}.pt"), step=step)
             torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "step": step}, last + ".tmp")
             os.replace(last + ".tmp", last)

@@ -5,7 +5,7 @@
 ```sh
 git clone https://github.com/zjw1918/tuna && cd tuna
 git pull                 # 新的一期出来以后
-git checkout e14          # 回到某一期的代码
+git checkout sp3          # 回到某一期的代码
 ```
 
 **硬件：** 一块 NVIDIA 显卡（实测 RTX 3070 8 GB）+ Linux。只要装好显卡驱动，不用另装 CUDA。
@@ -36,6 +36,7 @@ nvidia-smi && uv run python -c "import torch; print(torch.cuda.is_available())"
 | E12 | 机器怎么看图 | [B 站](https://www.bilibili.com/video/BV1kc1EzWEQi) | `lessons/e12_vit.py`（涂鸦切成 49 个图块，从零训一个小 ViT，再拿真照片考它）、`lessons/e12_draw.py`（浏览器里你画它猜）、`tuna/model.py`（`causal` 开关）、`photos/`（6 张 CC0 测试照片） |
 | E13 | Tuna 睁眼了 | [B 站](https://www.bilibili.com/video/BV1NZ1QzsESk) | `tuna/vlm.py`（借来的 SigLIP2 眼睛 + 翻译官投影层，图片词拼进句子）、`scripts/extract_features.py`（先把图片看一遍，存成特征）、`scripts/train_vlm.py`（两阶段训练）、`scripts/chat.py --image`（拿照片和它聊） |
 | E14 | 住进你的电脑 | [B 站](https://www.bilibili.com/video/BV1YXkUzJESm) | `tuna/quant.py`（int8 量化）、`lessons/e14_quant.py`（8 / 4 / 3 / 2 位对照）、`scripts/serve.py`（网页聊天，能拖图片）、`scripts/export_hf.py` + `scripts/to_gguf.py` + `export/Modelfile`（导出 → GGUF → Ollama）、`scripts/bench_serve.py`（很多人同时来） |
+| SP3 | 特别篇3：三思而后言 | [B 站](https://www.bilibili.com/video/BV1rsCjzGEEp) | `tuna/loop.py`（Tuna-Loop：同一副 12 层骨架，中间 6 层走 3 遍，门 + 原稿，每次经过一份 KV 缓存）、`scripts/train.py --loop 3,6x3,3 --varloop 0.5`、`scripts/eval.py` / `scripts/chat.py --loops`（推理时拧遍数）、`scripts/probe.py` + `data/probe_knowledge.jsonl`（计算题 300 道 + 常识 80 题）、`scripts/val_full.py`（完整验证集损失）、`scripts/gen_speed.py`（生成速度） |
 
 ## 跑起来
 
@@ -196,6 +197,22 @@ uv run python scripts/bench_serve.py http://localhost:11434 tuna ~/tuna-runs/oll
 # vLLM 放在单独的环境里（实测 0.34.0），读刚才导出的 HF 格式；测之前先停掉 Ollama，两个别同时占显存
 uvx --from vllm==0.34.0 vllm serve ~/tuna-runs/hf --served-model-name tuna --dtype bfloat16 --max-model-len 1024 --gpu-memory-utilization 0.55 --port 8100
 uv run python scripts/bench_serve.py http://localhost:8100 tuna ~/tuna-runs/vllm-bench.json
+```
+
+### SP3 · 特别篇3：三思而后言
+
+```sh
+uv run python scripts/train.py --data ~/tuna-data/pretrain --tokenizer tokenizer/tokenizer.json --out ~/tuna-runs/sp3-loop --loop 3,6x3,3 --varloop 0.5
+# 循环版 Tuna：和 E08 同样的数据、步数、种子；后一半训练每步随机走 1–5 遍。3070 原厂速度约 9.6 小时
+uv run python scripts/val_full.py ~/tuna-runs/sp3-loop/tuna-base.pt --val ~/tuna-data/pretrain/val.bin --loops 3 --out ~/tuna-runs/sp3-val-R3.json
+uv run python scripts/val_full.py ~/tuna-runs/pretrain/tuna-base.pt --val ~/tuna-data/pretrain/val.bin --out ~/tuna-runs/sp3-val-56M.json
+# 完整验证集损失：按顺序切成 512 token 的块，两个模型逐块对照
+uv run python scripts/probe.py ~/tuna-runs/sp3-loop/tuna-base.pt tokenizer/tokenizer.json --loops 3 --out ~/tuna-runs/sp3-probe-R3.json
+uv run python scripts/probe.py ~/tuna-runs/pretrain/tuna-base.pt tokenizer/tokenizer.json --out ~/tuna-runs/sp3-probe-56M.json
+# 计算题的意外程度 + 常识题；把 --loops 换成 1 … 6，就是片里那个旋钮
+uv run python scripts/eval.py ~/tuna-runs/sp3-loop/tuna-base.pt tokenizer/tokenizer.json --base --loops 3   # 30 道题的成绩单
+uv run python scripts/gen_speed.py ~/tuna-runs/sp3-loop/tuna-base.pt tokenizer/tokenizer.json --loops 3 --out ~/tuna-runs/sp3-speed-R3.json
+# 生成速度：和原版比，一个字要多走 12 层
 ```
 
 下载慢或连不上：《西游记》和全唐诗的下载脚本自带备用地址（Gutenberg 镜像、jsDelivr），会自动换。

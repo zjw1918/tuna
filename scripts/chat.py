@@ -11,7 +11,7 @@ from tokenizers import Tokenizer
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 from tuna.infer import prompt_ids, stream  # noqa: E402
-from tuna.model import load  # noqa: E402
+from tuna.loop import load  # noqa: E402（普通 Tuna 和 Tuna-Loop 都认得）
 
 
 def main():
@@ -22,6 +22,7 @@ def main():
     p.add_argument("--ask")
     p.add_argument("--image", help="一张照片：模型要用 train_vlm.py 训出来的 tuna-v.pt")
     p.add_argument("--temperature", type=float, default=0.7)
+    p.add_argument("--loops", type=int, help="Tuna-Loop：推理时核心走几遍（默认按训练时的遍数）")
     a = p.parse_args()
     tok = Tokenizer.from_file(a.tokenizer)
     feats = vis = None
@@ -33,7 +34,7 @@ def main():
         feats = Eye()([Image.open(a.image).convert("RGB")])
         model = vis.llm
     else:
-        model, _ = load(a.model)
+        model, _ = load(a.model, loops=a.loops)
     if a.lora:
         from tuna.lora import load_lora
         load_lora(model, a.lora)

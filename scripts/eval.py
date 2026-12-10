@@ -14,7 +14,7 @@ from tokenizers import Tokenizer
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from tuna.infer import prompt_ids, stream  # noqa: E402
-from tuna.model import load  # noqa: E402
+from tuna.loop import load  # noqa: E402（普通 Tuna 和 Tuna-Loop 都认得）
 
 EXAM = os.path.join(os.path.dirname(__file__), "..", "data", "exam.jsonl")
 
@@ -60,9 +60,10 @@ def main():
     p.add_argument("--loose", action="store_true")
     p.add_argument("--int8", action="store_true", help="先量化成 int8 再考")
     p.add_argument("--out")
+    p.add_argument("--loops", type=int, help="Tuna-Loop：推理时核心走几遍（默认按训练时的遍数）")
     a = p.parse_args()
     tok = Tokenizer.from_file(a.tokenizer)
-    model, _ = load(a.model)
+    model, _ = load(a.model, loops=a.loops)
     if a.lora:
         from tuna.lora import load_lora
         load_lora(model, a.lora)
@@ -70,7 +71,7 @@ def main():
         from tuna.quant import quantize
         quantize(model)
     model.eval()
-    report = {"model": a.model, "items": []}
+    report = {"model": a.model, "loops": getattr(model, "infer_loops", None), "items": []}
     score = defaultdict(lambda: [0, 0])
     for line in open(EXAM):
         item = json.loads(line)

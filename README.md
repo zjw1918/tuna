@@ -29,7 +29,6 @@ nvidia-smi && uv run python -c "import torch; print(torch.cuda.is_available())"
 | E05 | 注意力该看谁 | [B 站](https://www.bilibili.com/video/BV1Qfsq69ENU) | `lessons/e05_attention.py`（四个头的注意力：查询、标签、内容，因果掩码，位置表） |
 | E06 | 一层层盖上去 | [B 站](https://www.bilibili.com/video/BV1HZsi6qE7P) | `tuna/model.py`（整个 Tuna：RMSNorm、RoPE、GQA 注意力、SwiGLU、残差、共用词表、top-k 生成）、`lessons/e06_transformer.py`（小号 Tuna 写诗 + 拆零件实验） |
 | E07 | 给它找书 | [B 站](https://www.bilibili.com/video/BV1CWypzcE54) | `scripts/prepare_pretrain.py`（把 8.3 GB 语料切成一卷 uint16 的 token 磁带）、`lessons/e07_data.py`（查重、两个脏数据实验、memmap） |
-| SP1 | 特别篇：小模型的突围 | [B 站](https://www.bilibili.com/video/BV14jyizVE8S) | —（这期没有新代码） |
 | E08 | 一夜长大 | [B 站](https://www.bilibili.com/video/BV1b7yBznEck) | `scripts/train.py`（预训练：bf16、torch.compile、梯度累积、AdamW + 预热余弦、梯度裁剪、困惑度、JSON 日志）、`tuna/model.py` 加 `save` / `load` |
 | E09 | 说话的艺术 | [B 站](https://www.bilibili.com/video/BV15Sy6zTE2r) | `tuna/model.py` 加 `sample()`（温度、top-k、top-p）、`generate()` 的重复惩罚和 KV 缓存、`lessons/e09_sampling.py`（四种挑法 + 缓存测速） |
 | E10 | 学会聊天 | [B 站](https://www.bilibili.com/video/BV1HUy2zwERQ) | `scripts/prepare_sft.py`（聊天模板 + 损失掩码，把 80 万段对话切成训练样本）、`scripts/train_sft.py`（指令微调）、`tuna/infer.py`（模板、流式生成）、`scripts/chat.py`（终端聊天） |
@@ -37,6 +36,7 @@ nvidia-smi && uv run python -c "import torch; print(torch.cuda.is_available())"
 | E12 | 机器怎么看图 | [B 站](https://www.bilibili.com/video/BV1kc1EzWEQi) | `lessons/e12_vit.py`（涂鸦切成 49 个图块，从零训一个小 ViT，再拿真照片考它）、`lessons/e12_draw.py`（浏览器里你画它猜）、`tuna/model.py`（`causal` 开关）、`photos/`（6 张 CC0 测试照片） |
 | E13 | Tuna 睁眼了 | [B 站](https://www.bilibili.com/video/BV1NZ1QzsESk) | `tuna/vlm.py`（借来的 SigLIP2 眼睛 + 翻译官投影层，图片词拼进句子）、`scripts/extract_features.py`（先把图片看一遍，存成特征）、`scripts/train_vlm.py`（两阶段训练）、`scripts/chat.py --image`（拿照片和它聊） |
 | E14 | 住进你的电脑 | [B 站](https://www.bilibili.com/video/BV1YXkUzJESm) | `tuna/quant.py`（int8 量化）、`lessons/e14_quant.py`（8 / 4 / 3 / 2 位对照）、`scripts/serve.py`（网页聊天，能拖图片）、`scripts/export_hf.py` + `scripts/to_gguf.py` + `export/Modelfile`（导出 → GGUF → Ollama）、`scripts/bench_serve.py`（很多人同时来） |
+| SP1 | 特别篇：小模型的突围 | [B 站](https://www.bilibili.com/video/BV14jyizVE8S) | —（这期没有新代码） |
 | SP2 | 特别篇2：MFlashKV | [B 站](https://www.bilibili.com/video/BV1CLCczPETp) | —（这期没有新代码） |
 | SP3 | 特别篇3：三思而后言 | [B 站](https://www.bilibili.com/video/BV1rsCjzGEEp) | `tuna/loop.py`（Tuna-Loop：同一副 12 层骨架，中间 6 层走 3 遍，门 + 原稿，每次经过一份 KV 缓存）、`scripts/train.py --loop 3,6x3,3 --varloop 0.5`、`scripts/eval.py` / `scripts/chat.py --loops`（推理时拧遍数）、`scripts/probe.py` + `data/probe_knowledge.jsonl`（计算题 300 道 + 常识 80 题）、`scripts/val_full.py`（完整验证集损失）、`scripts/gen_speed.py`（生成速度） |
 
@@ -267,6 +267,14 @@ sha256sum ~/tuna-runs/vlm/stage2/tuna-v.pt   # e23b31e2…3e6a4c666a
 ```sh
 curl -L -o export/tuna-q8_0.gguf https://github.com/zjw1918/tuna/releases/download/e14/tuna-q8_0.gguf
 sha256sum export/tuna-q8_0.gguf   # 4f5873b5…7b062b7db1
+```
+
+**`tuna-loop.pt`**（223 MB）：特别篇3 训好的 Tuna-Loop（中间 6 层走 3 遍，完整验证集损失 2.041），放到 `~/tuna-runs/sp3-loop/` 就能直接跑 SP3 的评测命令，不用训 9.6 小时。
+
+```sh
+mkdir -p ~/tuna-runs/sp3-loop
+curl -L -o ~/tuna-runs/sp3-loop/tuna-base.pt https://github.com/zjw1918/tuna/releases/download/sp3/tuna-loop.pt
+sha256sum ~/tuna-runs/sp3-loop/tuna-base.pt   # 95f6a37c…5c9d48ce1c
 ```
 
 GitHub 下载慢时，可以先在浏览器里打开链接下载，再放到同样的位置。
